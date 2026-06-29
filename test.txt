@@ -1,0 +1,17 @@
+GET /diseases/search?q=viral&gender=male
+GET /diseases/1?gender=male
+GET /diseases/1/comorbidities?gender=male&limit=5
+GET /organs
+GET /organs/clustered?gender=male&top_n=15&jaccard_min=0.05
+GET /edges/1?gender=male
+GET /edges/details/between?source_id=1&target_id=170&gender=male
+
+POST /ai/profile/section   {"disease_id": 1, "section": "clinical_overview", "gender": "male"}
+POST /ai/chain/explain     {"disease_ids": [1, 170, 56], "gender": "male"}
+POST /ai/chain/questions   {"disease_ids": [1, 170, 56], "gender": "male"}
+POST /ai/chat              {"question": "...", "disease_ids": [1, 170, 56], "gender": "male"}
+
+GET /ai/cache/stats        — should show 0 keys
+POST /ai/profile/section   — same request as above
+GET /ai/cache/stats        — should show 1 key now
+POST /ai/profile/section   — same request, should return "cached": true
