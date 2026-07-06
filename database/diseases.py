@@ -4,48 +4,72 @@ from config import get_settings
 settings = get_settings()
 
 
-def get_nodes_table(gender: str) -> str:
+def get_nodes_table(gender: str, icd_version: int = 9) -> str:
     if gender.lower() == "female":
-        return "nodes_female_icd9"
-    return "nodes_male_icd9"
+        return f"nodes_female_icd{icd_version}"
+    return f"nodes_male_icd{icd_version}"
 
 
-def get_edges_table(gender: str) -> str:
+def get_edges_table(gender: str, icd_version: int = 9) -> str:
     if gender.lower() == "female":
-        return "m_edges_female_icd9"
-    return "m_edges_male_icd9"
+        return f"m_edges_female_icd{icd_version}"
+    return f"m_edges_male_icd{icd_version}"
 
 
-async def search_diseases(conn: Connection, query: str, gender: str = "male", limit: int = 10) -> list:
-    table = get_nodes_table(gender)
+NODE_COLUMNS = """
+    icd_code, long_title, gender, icd_version,
+    cnt_patients, cnt_admissions,
+    mortality_rate, readmission_rate_30d, avg_los_days,
+    icu_admission_rate, avg_age, primary_dx_rate,
+    snomed_concept_id, snomed_finding_site,
+    uberon_id, matched_level, matched_name
+"""
+
+
+async def search_diseases(
+    conn: Connection,
+    query: str,
+    gender: str = "male",
+    limit: int = 10,
+) -> list:
+    """
+    Search both ICD-9 and ICD-10 tables, return flat list tagged with icd_version.
+    Results grouped by long_title on the router layer.
+    """
+    table9  = get_nodes_table(gender, 9)
+    table10 = get_nodes_table(gender, 10)
+
     sql = f"""
-        SELECT
-            icd_code, long_title, gender,
-            cnt_patients, cnt_admissions,
-            mortality_rate, readmission_rate_30d, avg_los_days,
-            icu_admission_rate, avg_age, primary_dx_rate,
-            snomed_concept_id, snomed_finding_site,
-            uberon_id, matched_level, matched_name
-        FROM {table}
-        WHERE long_title LIKE %s
-        ORDER BY cnt_patients DESC
-        LIMIT %s
+        (
+            SELECT {NODE_COLUMNS}
+            FROM {table9}
+            WHERE long_title LIKE %s
+            ORDER BY cnt_patients DESC
+            LIMIT %s
+        )
+        UNION ALL
+        (
+            SELECT {NODE_COLUMNS}
+            FROM {table10}
+            WHERE long_title LIKE %s
+            ORDER BY cnt_patients DESC
+            LIMIT %s
+        )
     """
     async with conn.cursor() as cursor:
-        await cursor.execute(sql, (f"%{query}%", limit))
+        await cursor.execute(sql, (f"%{query}%", limit, f"%{query}%", limit))
         return await cursor.fetchall()
 
 
-async def get_disease_by_icd(conn: Connection, icd_code: str, gender: str = "male") -> dict | None:
-    table = get_nodes_table(gender)
+async def get_disease_by_icd(
+    conn: Connection,
+    icd_code: str,
+    gender: str = "male",
+    icd_version: int = 9,
+) -> dict | None:
+    table = get_nodes_table(gender, icd_version)
     sql = f"""
-        SELECT
-            icd_code, long_title, gender,
-            cnt_patients, cnt_admissions,
-            mortality_rate, readmission_rate_30d, avg_los_days,
-            icu_admission_rate, avg_age, primary_dx_rate,
-            snomed_concept_id, snomed_finding_site,
-            uberon_id, matched_level, matched_name
+        SELECT {NODE_COLUMNS}
         FROM {table}
         WHERE icd_code = %s
     """
@@ -58,11 +82,12 @@ async def get_top_comorbidities(
     conn: Connection,
     icd_code: str,
     gender: str = "male",
+    icd_version: int = 9,
     limit: int = 5,
     exclude_codes: set[str] = None,
 ) -> list:
-    nodes_table = get_nodes_table(gender)
-    edges_table = get_edges_table(gender)
+    nodes_table = get_nodes_table(gender, icd_version)
+    edges_table = get_edges_table(gender, icd_version)
 
     exclude_codes = exclude_codes or set()
     exclude_clause = ""
@@ -109,16 +134,14 @@ async def get_top_comorbidities(
         return await cursor.fetchall()
 
 
-async def get_all_diseases(conn: Connection, gender: str = "male") -> list:
-    table = get_nodes_table(gender)
+async def get_all_diseases(
+    conn: Connection,
+    gender: str = "male",
+    icd_version: int = 9,
+) -> list:
+    table = get_nodes_table(gender, icd_version)
     sql = f"""
-        SELECT
-            icd_code, long_title, gender,
-            cnt_patients, cnt_admissions,
-            mortality_rate, readmission_rate_30d, avg_los_days,
-            icu_admission_rate, avg_age, primary_dx_rate,
-            snomed_concept_id, snomed_finding_site,
-            uberon_id, matched_level, matched_name
+        SELECT {NODE_COLUMNS}
         FROM {table}
         ORDER BY cnt_patients DESC
     """

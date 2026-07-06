@@ -1,4 +1,5 @@
 from pydantic import BaseModel, Field
+from typing import Optional
 
 
 # ──────────────────────────────────────────────
@@ -7,6 +8,7 @@ from pydantic import BaseModel, Field
 
 class DiseaseNode(BaseModel):
     icd_code: str
+    icd_version: int                          # 9 or 10 — critical for routing
     long_title: str
     gender: str
     cnt_patients: int
@@ -24,9 +26,23 @@ class DiseaseNode(BaseModel):
     matched_name: str | None = None
 
 
+# ──────────────────────────────────────────────
+# Search Response Models — grouped by long_title
+# ──────────────────────────────────────────────
+
+class DiseaseSearchGroup(BaseModel):
+    """
+    One group in the search dropdown.
+    If versions has 1 entry  → single row, no submenu.
+    If versions has 2 entries → show submenu with ICD-9 / ICD-10 options.
+    """
+    long_title: str
+    versions: list[DiseaseNode]
+
+
 class DiseaseSearchResponse(BaseModel):
-    results: list[DiseaseNode]
-    count: int
+    results: list[DiseaseSearchGroup]
+    count: int          # number of groups
     gender: str
 
 
@@ -62,6 +78,7 @@ class ComorbidityResponse(BaseModel):
     disease_cnt_patients: int
     disease_mortality_rate: float | None = None
     gender: str
+    icd_version: int
     comorbidities: list[ComorbidityEdge]
     count: int
 
@@ -104,18 +121,21 @@ class OrganGroupedResponse(BaseModel):
 
 class DiseaseSectionRequest(BaseModel):
     icd_code: str
+    icd_version: int = 9
     section: str
     gender: str = "male"
 
 
 class ChainRequest(BaseModel):
     icd_codes: list[str] = Field(..., min_length=2)
+    icd_version: int = 9
     gender: str = "male"
 
 
 class ChatRequest(BaseModel):
     question: str
     icd_codes: list[str]
+    icd_version: int = 9
     gender: str = "male"
 
 

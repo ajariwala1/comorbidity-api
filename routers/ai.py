@@ -30,7 +30,6 @@ router = APIRouter(prefix="/ai", tags=["AI"])
 
 
 def build_edge_dict(chain, i, edge):
-    """Helper to build a clean edge dict from the new field names."""
     return {
         "source_label":          chain[i]["long_title"],
         "target_label":          chain[i + 1]["long_title"],
@@ -41,11 +40,10 @@ def build_edge_dict(chain, i, edge):
     }
 
 
-async def build_chain_and_edges(conn, icd_codes, gender, limit=50):
-    """Shared helper to fetch chain diseases and edges between them."""
+async def build_chain_and_edges(conn, icd_codes, gender, icd_version, limit=50):
     chain = []
     for icd in icd_codes:
-        disease = await get_disease_by_icd(conn, icd, gender)
+        disease = await get_disease_by_icd(conn, icd, gender, icd_version)
         if disease:
             chain.append(disease)
 
@@ -53,7 +51,7 @@ async def build_chain_and_edges(conn, icd_codes, gender, limit=50):
     for i in range(len(icd_codes) - 1):
         source_icd = icd_codes[i]
         target_icd = icd_codes[i + 1]
-        comorbidities = await get_top_comorbidities(conn, source_icd, gender, limit=limit)
+        comorbidities = await get_top_comorbidities(conn, source_icd, gender, icd_version, limit=limit)
         edge = next((c for c in comorbidities if c["connected_icd_code"] == target_icd), None)
         if edge:
             edges.append(build_edge_dict(chain, i, edge))
@@ -61,9 +59,7 @@ async def build_chain_and_edges(conn, icd_codes, gender, limit=50):
     return chain, edges
 
 
-# ──────────────────────────────────────────────
-# CASE 1: Single disease section
-# ──────────────────────────────────────────────
+# ── CASE 1: Single disease section ────────────────────────────────────────────
 
 @router.post("/profile/section", response_model=AIContentResponse)
 async def get_disease_section(req: DiseaseSectionRequest, conn=Depends(get_connection)):
@@ -75,7 +71,7 @@ async def get_disease_section(req: DiseaseSectionRequest, conn=Depends(get_conne
     if cached:
         return AIContentResponse(content=cached, cached=True)
 
-    disease = await get_disease_by_icd(conn, req.icd_code, req.gender)
+    disease = await get_disease_by_icd(conn, req.icd_code, req.gender, req.icd_version)
     if not disease:
         raise HTTPException(status_code=404, detail="Disease not found")
 
@@ -86,9 +82,7 @@ async def get_disease_section(req: DiseaseSectionRequest, conn=Depends(get_conne
     return AIContentResponse(content=content, cached=False)
 
 
-# ──────────────────────────────────────────────
-# CASE 2: Chain explanation
-# ──────────────────────────────────────────────
+# ── CASE 2: Chain explanation ─────────────────────────────────────────────────
 
 @router.post("/chain/explain", response_model=AIContentResponse)
 async def explain_chain(req: ChainRequest, conn=Depends(get_connection)):
@@ -99,7 +93,7 @@ async def explain_chain(req: ChainRequest, conn=Depends(get_connection)):
 
     chain = []
     for icd in req.icd_codes:
-        disease = await get_disease_by_icd(conn, icd, req.gender)
+        disease = await get_disease_by_icd(conn, icd, req.gender, req.icd_version)
         if not disease:
             raise HTTPException(status_code=404, detail=f"Disease {icd} not found")
         chain.append(disease)
@@ -108,7 +102,7 @@ async def explain_chain(req: ChainRequest, conn=Depends(get_connection)):
     for i in range(len(req.icd_codes) - 1):
         source_icd = req.icd_codes[i]
         target_icd = req.icd_codes[i + 1]
-        comorbidities = await get_top_comorbidities(conn, source_icd, req.gender, limit=50)
+        comorbidities = await get_top_comorbidities(conn, source_icd, req.gender, req.icd_version, limit=50)
         edge = next((c for c in comorbidities if c["connected_icd_code"] == target_icd), None)
         if edge:
             edges.append(build_edge_dict(chain, i, edge))
@@ -120,21 +114,17 @@ async def explain_chain(req: ChainRequest, conn=Depends(get_connection)):
     return AIContentResponse(content=content, cached=False)
 
 
-# ──────────────────────────────────────────────
-# CASE 3: Chatbot answer
-# ──────────────────────────────────────────────
+# ── CASE 3: Chatbot ───────────────────────────────────────────────────────────
 
 @router.post("/chat", response_model=AIContentResponse)
 async def chat_answer(req: ChatRequest, conn=Depends(get_connection)):
-    chain, edges = await build_chain_and_edges(conn, req.icd_codes, req.gender)
+    chain, edges = await build_chain_and_edges(conn, req.icd_codes, req.gender, req.icd_version)
     messages = build_chat_answer_prompt(req.question, chain, edges)
     content = await chat(messages)
     return AIContentResponse(content=content, cached=False)
 
 
-# ──────────────────────────────────────────────
-# CASE 4: Question generator
-# ──────────────────────────────────────────────
+# ── CASE 4: Question generator ────────────────────────────────────────────────
 
 @router.post("/chain/questions", response_model=AIQuestionsResponse)
 async def generate_questions(req: ChainRequest, conn=Depends(get_connection)):
@@ -143,7 +133,7 @@ async def generate_questions(req: ChainRequest, conn=Depends(get_connection)):
     if cached:
         return AIQuestionsResponse(questions=cached, cached=True)
 
-    chain, edges = await build_chain_and_edges(conn, req.icd_codes, req.gender)
+    chain, edges = await build_chain_and_edges(conn, req.icd_codes, req.gender, req.icd_version)
 
     system_prompt, user_prompt = build_question_generator_prompt(chain, edges)
     raw = await generate(user_prompt, system_prompt)
@@ -173,9 +163,7 @@ async def generate_questions(req: ChainRequest, conn=Depends(get_connection)):
     return AIQuestionsResponse(questions=questions, cached=False)
 
 
-# ──────────────────────────────────────────────
-# Cache stats (dev only)
-# ──────────────────────────────────────────────
+# ── Cache stats ───────────────────────────────────────────────────────────────
 
 @router.get("/cache/stats")
 async def cache_stats():
